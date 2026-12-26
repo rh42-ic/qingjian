@@ -85,6 +85,25 @@ with tempfile.TemporaryDirectory(prefix='qingjian-install-') as temporary:
                    env=fcitx4_env, check=True)
     assert not fcitx4_addon.exists()
     assert not imicon.exists() and not tray_icon.exists()
+    ibus_prefix = directory / 'ibus prefix'
+    ibus_bin = directory / 'ibus'
+    ibus_xml = directory / 'qingjian.xml'
+    ibus_env = directory / 'qingjian-ibus.conf'
+    ibus_bin.write_bytes(b'test ibus\n')
+    ibus_bin.chmod(0o755)
+    ibus_xml.write_text('<component/>\n')
+    ibus_env.write_text('IBUS_COMPONENT_PATH=/tmp\n')
+    ibus_args = ['python3', str(helper), 'install', str(ibus_prefix), '--root', str(root),
+                 '--server', str(server), '--settings', str(settings),
+                 '--ibus', str(ibus_bin), '--ibus-xml', str(ibus_xml), '--ibus-env', str(ibus_env),
+                 '--sample']
+    subprocess.run(ibus_args, env=fcitx4_env, check=True)
+    ibus_setup_desktop = data / 'applications/ibus-setup-qingjian.desktop'
+    assert f'Exec={ibus_prefix}/bin/qingjian-settings\n' in ibus_setup_desktop.read_text()
+    assert 'NoDisplay=true\n' in ibus_setup_desktop.read_text()
+    subprocess.run(['python3', str(helper), 'uninstall', str(ibus_prefix)],
+                   env=fcitx4_env, check=True)
+    assert not ibus_setup_desktop.exists()
 spec = importlib.util.spec_from_file_location('qingjian_files', helper)
 files_helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(files_helper)

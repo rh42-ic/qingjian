@@ -4,7 +4,7 @@
 //! 每个对象序列化成一个元组，头两项固定是**类型名**（`s`）与**附件字典**（`a{sv}`），后面才是各自的字段。
 //! 签名错一位不会报错，只会静默不生效（候选窗不出来、preedit 不显示），所以这里的签名由测试钉死。
 //!
-//! 用到的三种（签名取自 ibus 的 `ibus_*_serialize`）：
+//! 用到的六种（签名取自 ibus 的 `ibus_*_serialize`）：
 //!
 //! | 对象 | 签名 | 字段 |
 //! |---|---|---|
@@ -12,6 +12,8 @@
 //! | `IBusAttrList` | `(sa{sv}av)` | 属性数组 |
 //! | `IBusAttribute` | `(sa{sv}uuuu)` | 种类、值、起、止 |
 //! | `IBusLookupTable` | `(sa{sv}uubbiavav)` | 每页几个、光标、光标可见、循环翻页、朝向、候选、标签 |
+//! | `IBusPropList` | `(sa{sv}av)` | 属性列表 |
+//! | `IBusProperty` | `(sa{sv}suvsvbbuvv)` | 键、类型、标签、图标、提示、可用、可见、状态、子菜单、符号 |
 
 use std::collections::HashMap;
 
@@ -28,6 +30,12 @@ const UNDERLINE_SINGLE: u32 = 1;
 
 /// 候选表朝向：跟随系统面板。
 const ORIENTATION_SYSTEM: i32 = 2;
+
+/// 属性种类：普通菜单项（`IBusPropType::PROP_TYPE_NORMAL`）。
+const PROP_TYPE_NORMAL: u32 = 0;
+
+/// 属性状态：未勾选（`IBusPropState::PROP_STATE_UNCHECKED`）。
+const PROP_STATE_UNCHECKED: u32 = 0;
 
 /// 字段类型全是写死的，构造不出来只可能是代码写错，不是运行时条件。
 const BUILD_FAILED: &str = "IBus 对象的字段类型是固定的，构造不该失败";
@@ -147,6 +155,44 @@ pub fn lookup_table(candidates: &[String], cursor: u32, visible: bool) -> Varian
     Variant::from(structure)
 }
 
+/// `IBusPropList`：`(sa{sv}av)`，属性栏菜单的项列表。
+pub fn prop_list(properties: &[Variant<'static>]) -> Variant<'static> {
+    let items: Vec<Variant<'static>> = properties
+        .iter()
+        .map(|property| Variant::new(property.clone()))
+        .collect();
+    let structure = Structure::builder()
+        .add_field("IBusPropList".to_owned())
+        .add_field(attachments())
+        .add_field(items)
+        .build()
+        .expect(BUILD_FAILED);
+    Variant::from(structure)
+}
+
+/// `IBusProperty`：`(sa{sv}suvsvbbuvv)`，一条普通点击菜单项。
+///
+/// `sub_props` 与 `symbol` 在 `ibus_property_deserialize` 里都会无条件反序列化成对应对象，
+/// 必须填合法的空 `IBusPropList` 与空 `IBusText`。
+pub fn menu_property(key: &str, label: &str, icon: &str, tooltip: &str) -> Variant<'static> {
+    let structure = Structure::builder()
+        .add_field("IBusProperty".to_owned())
+        .add_field(attachments())
+        .add_field(key.to_owned())
+        .add_field(PROP_TYPE_NORMAL)
+        .append_field(Variant::new(text(label)))
+        .add_field(icon.to_owned())
+        .append_field(Variant::new(text(tooltip)))
+        .add_field(true)
+        .add_field(true)
+        .add_field(PROP_STATE_UNCHECKED)
+        .append_field(Variant::new(prop_list(&[])))
+        .append_field(Variant::new(text("")))
+        .build()
+        .expect(BUILD_FAILED);
+    Variant::from(structure)
+}
+
 /// 取出结构体的签名字符串，测试用。
 #[cfg(test)]
 fn signature_of(value: &Variant<'_>) -> String {
@@ -186,6 +232,35 @@ mod tests {
     fn lookup_table_has_the_documented_signature() {
         let value = lookup_table(&["你好".to_owned(), "你号".to_owned()], 0, true);
         assert_eq!(signature_of(&value), "(sa{sv}uubbiavav)");
+    }
+
+    #[test]
+    fn prop_list_and_property_have_documented_signatures() {
+        let property = menu_property("setup", "青简设置", "preferences-system", "打开青简设置");
+        assert_eq!(signature_of(&property), "(sa{sv}suvsvbbuvv)");
+        let fields = as_structure(&property).fields();
+        assert_eq!(fields[0], Variant::from("IBusProperty".to_owned()));
+        assert_eq!(fields[2], Variant::from("setup".to_owned()));
+        assert_eq!(fields[3], Variant::U32(PROP_TYPE_NORMAL));
+        assert_eq!(fields[5], Variant::from("preferences-system".to_owned()));
+        assert_eq!(fields[7], Variant::Bool(true));
+        assert_eq!(fields[8], Variant::Bool(true));
+        assert_eq!(fields[9], Variant::U32(PROP_STATE_UNCHECKED));
+        assert_eq!(
+            as_structure(&fields[10]).fields()[0],
+            Variant::from("IBusPropList".to_owned())
+        );
+        assert_eq!(
+            as_structure(&fields[11]).fields()[0],
+            Variant::from("IBusText".to_owned())
+        );
+
+        let list = prop_list(&[property]);
+        assert_eq!(signature_of(&list), "(sa{sv}av)");
+        assert_eq!(
+            as_structure(&list).fields()[0],
+            Variant::from("IBusPropList".to_owned())
+        );
     }
 
     /// 头两项固定是类型名与附件字典。

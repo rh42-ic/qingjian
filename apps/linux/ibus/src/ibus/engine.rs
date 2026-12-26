@@ -13,10 +13,12 @@ use zbus::Variant;
 use zbus::object_server::SignalEmitter;
 
 use super::poller::Poller;
+use super::settings;
 use super::variant;
 use super::view::View;
 use crate::client::{Connection, Reply, Shared};
 use crate::error::IbusError;
+use crate::i18n;
 use crate::key;
 
 /// `UpdatePreeditText` 的 `mode`（ibus 的 `IBusPreeditFocusMode`）：空 preedit 用 CLEAR。
@@ -131,6 +133,22 @@ impl IBusEngine {
         );
         reply.outcome == KeyOutcome::Consumed
     }
+
+    /// 向面板登记属性栏菜单（GNOME 顶栏输入法菜单 / `ibus-ui-gtk3` 托盘菜单）。
+    ///
+    /// `ibus-daemon` 在失焦时会清空面板属性，GNOME Shell 则在切引擎后只认第一次非空登记，
+    /// 因此 `focus_in` 与 `enable` 两处都要发。
+    async fn register_menu(&self, emitter: &SignalEmitter<'_>) {
+        let props = variant::prop_list(&[variant::menu_property(
+            settings::PROPERTY_SETUP,
+            i18n::tr("menu.settings"),
+            "preferences-system",
+            i18n::tr("menu.settings_tooltip"),
+        )]);
+        if let Err(error) = Self::register_properties(emitter, props).await {
+            tracing::warn!(%error, "failed to register ibus properties");
+        }
+    }
 }
 
 // 按键必须按到达顺序处理：zbus 默认 spawn = true 会给每次调用单独起任务，
@@ -182,8 +200,9 @@ impl IBusEngine {
 
     /// 拿到焦点。
     async fn focus_in(&mut self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
-        tracing::debug!(context = %self.context, "拿到焦点");
-        self.apply(&emitter, "焦点进入", |connection, session| {
+        tracing::debug!(context = %self.context, "focus in");
+        self.register_menu(&emitter).await;
+        self.apply(&emitter, "focus_in", |connection, session| {
             connection.focus(session, true)
         })
         .await;
@@ -246,20 +265,21 @@ impl IBusEngine {
     }
 
     /// 输入法被启用 / 停用。
-    async fn enable(&mut self) {
-        tracing::debug!("启用");
+    async fn enable(&mut self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
+        tracing::debug!("engine enabled");
+        self.register_menu(&emitter).await;
     }
 
     async fn disable(&mut self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
-        self.apply(&emitter, "停用", |connection, session| {
+        self.apply(&emitter, "disable", |connection, session| {
             connection.reset(session)
         })
         .await;
-        tracing::debug!("停用");
+        tracing::debug!("engine disabled");
     }
 
     /// 下面这些 IBus 会调但我们不处理：翻页由 Core 的候选布局算（面板自己翻会和它打架），
-    /// 光标位置用不着（面板自己定位），属性栏还没做。声明出来是因为
+    /// 光标位置用不着（面板自己定位）。声明出来是因为
     /// 不实现的话 ibus-daemon 每次调用都会记一条错误。
     async fn set_capabilities(&mut self, _capabilities: u32) {}
 
@@ -275,7 +295,12 @@ impl IBusEngine {
 
     async fn candidate_clicked(&mut self, _index: u32, _button: u32, _state: u32) {}
 
-    async fn property_activate(&mut self, _name: String, _state: u32) {}
+    /// 点击面板属性栏菜单项。
+    async fn property_activate(&mut self, name: String, _state: u32) {
+        if name == settings::PROPERTY_SETUP {
+            settings::launch();
+        }
+    }
 
     async fn destroy(&mut self) {
         // 先停轮询：不然它下一拍会给已经销毁的上下文重开一个会话
@@ -331,4 +356,10 @@ impl IBusEngine {
 
     #[zbus(signal)]
     async fn hide_auxiliary_text(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn register_properties(
+        emitter: &SignalEmitter<'_>,
+        props: Variant<'_>,
+    ) -> zbus::Result<()>;
 }

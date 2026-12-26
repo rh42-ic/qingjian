@@ -27,7 +27,7 @@ QINGJIAN_SAMPLE=1 apps/linux/packaging/build.sh   # 没有产品数据时只带�
 deb 与 rpm 都拆成两个包：
 
 - **`qingjian`**：`/usr/bin/qingjian-linux-server`、`/usr/bin/qingjian-linux-ibus`、`/usr/bin/qingjian-settings`、
-  `/usr/share/applications/qingjian-settings.desktop`、`/usr/share/qingjian/resources/`（词库等，
+  `/usr/share/applications/qingjian-settings.desktop`、`/usr/share/applications/ibus-setup-qingjian.desktop`、`/usr/share/qingjian/resources/`（词库等，
   Server 按「可执行文件上一层的 `share/qingjian/resources`」找到它）、`/usr/share/ibus/component/qingjian.xml`、
   `/usr/lib/systemd/user/qingjian-server.service`。装的时候 `systemctl --global enable` 让每个用户登录后自动起 Server。
 - **`qingjian-fcitx5`**：fcitx5 插件与两份描述文件，放 fcitx5 自己的插件目录（Debian 是 `/usr/lib/<多架构>/fcitx5/`，Fedora 是 `/usr/lib64/fcitx5/`）。

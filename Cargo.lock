@@ -4277,6 +4277,7 @@ dependencies = [
 name = "qingjian-linux-ibus"
 version = "0.1.0-dev"
 dependencies = [
+ "bamboo-slip-i18n",
  "futures-util",
  "libc",
  "qingjian-core",

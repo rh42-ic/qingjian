@@ -178,6 +178,9 @@ def main():
         files[data / 'ibus/component/qingjian.xml'] = Path(options.ibus_xml)
         # IBus 不读用户目录下的组件，只认 IBUS_COMPONENT_PATH；会话启动时由 systemd 从 environment.d 读进来
         files[config / 'environment.d/qingjian-ibus.conf'] = Path(options.ibus_env)
+        if options.settings:
+            files[data / 'applications/ibus-setup-qingjian.desktop'] = (
+                root / 'apps/linux/ibus/data/ibus-setup-qingjian.desktop')
     if options.service:
         files[config / 'systemd/user/qingjian-server.service'] = Path(options.service)
     files.update(resource_files(root, prefix / 'share/qingjian/resources', options.sample))
@@ -194,7 +197,8 @@ def main():
             temporary.write_text(temporary.read_text().replace('Library=qingjian\n', f'Library={prefix}/lib/fcitx5/qingjian\n'))
         elif target == config / 'fcitx/addon/fcitx-qingjian.conf':
             temporary.write_text(temporary.read_text().replace('Library=fcitx-qingjian.so\n', f'Library={prefix}/lib/fcitx/fcitx-qingjian.so\n'))
-        if target == data / 'applications/qingjian-settings.desktop':
+        if target in (data / 'applications/qingjian-settings.desktop',
+                      data / 'applications/ibus-setup-qingjian.desktop'):
             temporary.write_text(temporary.read_text().replace('Exec=qingjian-settings\n', f'Exec={prefix}/bin/qingjian-settings\n'))
         temporary.replace(target)
         installed[str(target)] = digest(target)

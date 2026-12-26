@@ -15,5 +15,6 @@ pub mod engine;
 pub mod factory;
 pub mod poller;
 pub mod service;
+pub mod settings;
 pub mod variant;
 pub mod view;

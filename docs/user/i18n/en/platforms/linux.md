@@ -139,7 +139,7 @@ Closing the terminal you started Qingjian from stops Qingjian; after your next l
 
 ## Wubi and custom schemes
 
-Open Qingjian Settings from the application menu or run `qingjian-settings` (`~/.local/bin/qingjian-settings` for source installs). In the Fcitx5 configuration tool, you can also select Qingjian and click the configure icon to open Qingjian Settings directly. Choose 五笔（86） under 输入 → 形码 (Input → Shape-based); turn 拼音 (Pinyin) off for pure Wubi, or keep it on for mixed input. No server restart is needed. Fcitx5, Fcitx4 and IBus share this support.
+Open Qingjian Settings from the application menu or run `qingjian-settings` (`~/.local/bin/qingjian-settings` for source installs). In the Fcitx5 configuration tool, you can also select Qingjian and click the configure icon to open Qingjian Settings directly; on IBus, you can also open Preferences for Qingjian in Settings → Keyboard → Input Sources (or `ibus-setup`), or choose Qingjian Settings from the top bar input menu. Choose 五笔（86） under 输入 → 形码 (Input → Shape-based); turn 拼音 (Pinyin) off for pure Wubi, or keep it on for mixed input. No server restart is needed. Fcitx5, Fcitx4 and IBus share this support.
 
 Older configuration tools, including `fcitx5-config-qt 5.1.4` shipped with Ubuntu 24.04, show an intermediate window with another configure button. Click that button to open Qingjian Settings. Skipping this window requires a newer configuration tool with direct external-settings launch support; restarting Fcitx5 alone does not change this behavior.
 

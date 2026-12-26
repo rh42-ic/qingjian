@@ -91,6 +91,8 @@ stage_core() {
   install -Dm755 "$bin/qingjian-settings" "$dest/usr/bin/qingjian-settings"
   install -Dm644 "$root/apps/settings/linux/qingjian-settings.desktop" \
     "$dest/usr/share/applications/qingjian-settings.desktop"
+  install -Dm644 "$root/apps/linux/ibus/data/ibus-setup-qingjian.desktop" \
+    "$dest/usr/share/applications/ibus-setup-qingjian.desktop"
   mkdir -p "$dest/usr/share/qingjian"
   cp -r "$resources" "$dest/usr/share/qingjian/resources"
   # 系统目录下的组件 IBus 直接认，不用 install.sh 那套 environment.d

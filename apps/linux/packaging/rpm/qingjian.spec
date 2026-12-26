@@ -71,6 +71,7 @@ fi
 /usr/bin/qingjian-linux-ibus
 /usr/bin/qingjian-settings
 /usr/share/applications/qingjian-settings.desktop
+/usr/share/applications/ibus-setup-qingjian.desktop
 /usr/share/qingjian
 /usr/share/ibus/component/qingjian.xml
 /usr/lib/systemd/user/qingjian-server.service

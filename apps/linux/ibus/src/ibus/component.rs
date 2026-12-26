@@ -4,15 +4,19 @@
 //! 装包时这份 XML 要落到那里；开发时可以写进 `$IBUS_COMPONENT_PATH` 指的目录。
 //! 用 `qingjian-linux --ibus-xml <可执行文件路径>` 打印。
 
+use super::settings;
+
 /// D-Bus 上的组件名，也是引擎进程要占的总线名。
 pub const COMPONENT_NAME: &str = "org.freedesktop.IBus.Qingjian";
 
 /// 引擎名，`ibus engine qingjian` 用的就是它。
 pub const ENGINE_NAME: &str = "qingjian";
 
-/// 生成组件 XML。`exec` 是装好之后可执行文件的绝对路径。
+/// 生成组件 XML。`exec` 是装好之后可执行文件的绝对路径，`<setup>` 指向同目录的 `qingjian-settings`。
 pub fn xml(exec: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
+    let setup = escape_xml(&settings::setup_path_for(exec));
+    let exec = escape_xml(exec);
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <!-- 青简输入法的 IBus 组件描述。装包时放 /usr/share/ibus/component/qingjian.xml -->
@@ -36,11 +40,18 @@ pub fn xml(exec: &str) -> String {
       <description>输入的不只是文字</description>
       <rank>99</rank>
       <symbol>青</symbol>
+      <setup>{setup}</setup>
     </engine>
   </engines>
 </component>
 "#
     )
+}
+
+fn escape_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(test)]
@@ -54,6 +65,14 @@ mod tests {
         assert!(xml.contains(&format!("<name>{COMPONENT_NAME}</name>")));
         assert!(xml.contains(&format!("<name>{ENGINE_NAME}</name>")));
         assert!(xml.contains("<exec>/usr/bin/qingjian-linux-ibus --ibus</exec>"));
+        assert!(xml.contains("<setup>/usr/bin/qingjian-settings</setup>"));
+    }
+
+    /// 源码装到用户目录时，`<setup>` 跟着 `<exec>` 落在同一个 `bin/` 下。
+    #[test]
+    fn xml_setup_follows_custom_prefix() {
+        let xml = xml("/home/alice/.local/bin/qingjian-linux-ibus");
+        assert!(xml.contains("<setup>/home/alice/.local/bin/qingjian-settings</setup>"));
     }
 
     /// 版本跟着 crate 走，别写死。

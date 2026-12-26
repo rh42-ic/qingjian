@@ -14,6 +14,8 @@ mod client;
 #[cfg(target_os = "linux")]
 mod error;
 #[cfg(target_os = "linux")]
+mod i18n;
+#[cfg(target_os = "linux")]
 mod ibus;
 #[cfg(target_os = "linux")]
 mod key;
