@@ -1,0 +1,176 @@
+name: build-rpm
+
+on:
+  push:
+    branches: [build/rpm-test]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to build RPM from
+        default: feat/ibus-settings-entry
+
+jobs:
+  rpm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || 'feat/ibus-settings-entry' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Fetch Linux product data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/data-fetch.sh --platform linux
+
+      - name: Build RPM packages
+        run: apps/linux/packaging/build.sh rpm
+
+      - name: Smoke-test RPM on Fedora 42
+        run: apps/linux/packaging/smoke/run.sh fedora:42
+
+      - name: Verify IBus RPM on Rocky Linux 9 (RHEL 9 compatible)
+        run: |
+          pkg=$(ls target/linux-pkg/out/qingjian-[0-9]*.rpm | head -1)
+          echo "Testing $pkg on rockylinux:9"
+          docker run --rm -v "$PWD/target/linux-pkg/out:/pkgs:ro" rockylinux:9 bash -euo pipefail -c '
+            rpm_file=$(ls /pkgs/qingjian-[0-9]*.rpm | head -1)
+            dnf install -y -q "$rpm_file"
+            rpm -q qingjian
+            rpm -ql qingjian | grep -E "settings|ibus|qingjian\.xml"
+            for bin in /usr/bin/qingjian-linux-server /usr/bin/qingjian-linux-ibus /usr/bin/qingjian-settings; do
+              test -x "$bin"
+              missing=$(ldd "$bin" | grep -c "not found" || true)
+              echo "$bin missing libs: $missing"
+              test "$missing" = 0
+            done
+            xml=/usr/share/ibus/component/qingjian.xml
+            grep -q "<setup>/usr/bin/qingjian-settings</setup>" "$xml"
+            test -f /usr/share/applications/qingjian-settings.desktop
+            test -f /usr/share/applications/ibus-setup-qingjian.desktop
+            grep -q "^NoDisplay=true$" /usr/share/applications/ibus-setup-qingjian.desktop
+            export XDG_RUNTIME_DIR=/tmp/run HOME=/root
+            mkdir -p "$XDG_RUNTIME_DIR"
+            chmod 700 "$XDG_RUNTIME_DIR"
+            qingjian-linux-server >/tmp/server.log 2>&1 &
+            for _ in $(seq 1 60); do [ -S "$XDG_RUNTIME_DIR/qingjian.sock" ] && break; sleep 0.5; done
+            out=$(qingjian-linux-ibus --check nihao 2>&1)
+            echo "$out" | tail -10
+            echo "$out" | grep -q "你好"
+            rpm -e qingjian
+            test ! -e /usr/share/applications/ibus-setup-qingjian.desktop
+            echo "Rocky Linux 9 verification passed"
+          '
+
+      - name: Verify against real ibus-daemon (setup XML, RegisterProperties, PropertyActivate)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ibus pkg-config libssl-dev python3-gi gir1.2-ibus-1.0 dbus-x11
+          cargo build --locked -p qingjian-linux-ibus -p qingjian-linux-server
+
+          QJ=$(mktemp -d /tmp/qj-ibus.XXXXXX)
+          mkdir -p "$QJ/bin" "$QJ/component" "$QJ/config" "$QJ/data" "$QJ/state" "$QJ/cache" "$QJ/run"
+          chmod 700 "$QJ/run"
+          cp target/debug/qingjian-linux-ibus "$QJ/bin/qingjian-linux-ibus"
+          cat > "$QJ/bin/qingjian-settings" <<EOF
+          #!/bin/sh
+          echo launched > "$QJ/settings-launched"
+          EOF
+          chmod 755 "$QJ/bin/qingjian-settings"
+          "$QJ/bin/qingjian-linux-ibus" --ibus-xml "$QJ/bin/qingjian-linux-ibus" > "$QJ/component/qingjian.xml"
+          cat "$QJ/component/qingjian.xml"
+
+          export QINGJIAN_SOCKET="$QJ/run/qingjian.sock"
+          env XDG_CONFIG_HOME="$QJ/config" XDG_DATA_HOME="$QJ/data" XDG_STATE_HOME="$QJ/state" \
+            XDG_RUNTIME_DIR="$QJ/run" QINGJIAN_SOCKET="$QINGJIAN_SOCKET" \
+            target/debug/qingjian-linux-server >/tmp/qj-server.log 2>&1 &
+          SERVER_PID=$!
+          for _ in $(seq 1 60); do [ -S "$QINGJIAN_SOCKET" ] && break; sleep 0.2; done
+
+          env XDG_CONFIG_HOME="$QJ/config" XDG_DATA_HOME="$QJ/data" XDG_CACHE_HOME="$QJ/cache" \
+            IBUS_COMPONENT_PATH="$QJ/component" QINGJIAN_SOCKET="$QINGJIAN_SOCKET" \
+            ibus-daemon -a "unix:path=$QJ/bus" -p disable -c disable -t refresh --verbose \
+            >/tmp/ibus-daemon.log 2>&1 &
+          IBUS_PID=$!
+          for _ in $(seq 1 60); do [ -S "$QJ/bus" ] && break; sleep 0.2; done
+
+          QINGJIAN_IBUS_TEST=1 IBUS_ADDRESS="unix:path=$QJ/bus" \
+            cargo test -p qingjian-linux-ibus --test ibus_engine --locked -- --nocapture
+
+          IBUS_ADDRESS="unix:path=$QJ/bus" QJ_DIR="$QJ" python3 - <<'PY'
+          import os, time
+          import gi
+          gi.require_version("IBus", "1.0")
+          from gi.repository import GLib, IBus
+
+          IBus.init()
+          bus = IBus.Bus.new()
+          assert bus.is_connected(), "failed to connect to ibus-daemon"
+
+          engines = bus.list_engines()
+          qj = [e for e in engines if e.get_name() == "qingjian"]
+          assert len(qj) == 1, f"expected 1 qingjian engine, got {len(qj)}"
+          expected_setup = os.path.join(os.environ["QJ_DIR"], "bin", "qingjian-settings")
+          actual_setup = qj[0].get_setup()
+          print("EngineDesc.get_setup() =", actual_setup)
+          assert actual_setup == expected_setup, f"{actual_setup!r} != {expected_setup!r}"
+
+          received = []
+          loop = GLib.MainLoop()
+
+          class TestPanel(IBus.PanelService):
+              def do_register_properties(self, prop_list):
+                  i = 0
+                  while True:
+                      prop = prop_list.get(i)
+                      if prop is None:
+                          break
+                      received.append((prop.get_key(), prop.get_label().get_text(), prop.get_icon()))
+                      i += 1
+                  if received:
+                      print("Panel received properties:", received)
+                      self.property_activate("setup", 0)
+                      GLib.timeout_add(500, loop.quit)
+
+          panel = TestPanel(bus.get_connection(), IBus.PATH_PANEL)
+          bus.request_name(IBus.SERVICE_PANEL, 0)
+
+          ic = bus.create_input_context("qingjian-panel-test")
+          ic.set_capabilities(1 | 2 | 4 | 8)
+          bus.set_global_engine("qingjian")
+          ic.focus_in()
+
+          GLib.timeout_add(10000, loop.quit)
+          loop.run()
+
+          assert any(k == "setup" for k, _, _ in received), f"setup property not received: {received}"
+          marker = os.path.join(os.environ["QJ_DIR"], "settings-launched")
+          for _ in range(30):
+              if os.path.exists(marker):
+                  break
+              time.sleep(0.1)
+          assert os.path.exists(marker), "PropertyActivate('setup') did not launch qingjian-settings"
+          print("Real ibus-daemon setup/RegisterProperties/PropertyActivate verified!")
+          PY
+
+          kill "$IBUS_PID" "$SERVER_PID" 2>/dev/null || true
+          echo "=== ibus-daemon log ==="
+          cat /tmp/ibus-daemon.log
+          if grep -i "CRITICAL" /tmp/ibus-daemon.log; then
+            echo "Found CRITICAL errors in ibus-daemon log!" >&2
+            exit 1
+          fi
+
+      - name: Upload RPM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qingjian-rpm
+          path: target/linux-pkg/out/*.rpm
